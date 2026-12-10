@@ -1,6 +1,5 @@
 using UnityEngine;
 using UnityEngine.Splines;
-using Unity.Mathematics;
 
 /// <summary>
 /// Spawns dense, colorful above-ground tombs inside a spline-defined plot.
@@ -25,6 +24,8 @@ public class FilipinoCemeterySpawner : MonoBehaviour
     public Vector2 widthRange = new Vector2(0.9f, 1.3f);
     public Vector2 lengthRange = new Vector2(2.0f, 2.4f);
     [Range(0f, 0.3f)] public float lengthJitterPerTomb = 0.1f;
+    [Tooltip("Scales tomb width, length, height and cross size. Gaps and walkways are not scaled.")]
+    public float sizeMultiplier = 1.5f;
 
     [Header("Height")]
     public Vector2 lowHeight = new Vector2(0.3f, 0.6f);
@@ -82,13 +83,13 @@ public class FilipinoCemeterySpawner : MonoBehaviour
         float z = 0f;
         for (int r = 0; r < rows; r++)
         {
-            float rowLen = Random.Range(lengthRange.x, lengthRange.y);
+            float rowLen = Random.Range(lengthRange.x, lengthRange.y) * sizeMultiplier;
             float x = 0f;
 
             for (int c = 0; c < tombsPerRow; c++)
             {
-                float w = Random.Range(widthRange.x, widthRange.y);
-                float l = rowLen + Random.Range(-lengthJitterPerTomb, lengthJitterPerTomb);
+                float w = Random.Range(widthRange.x, widthRange.y) * sizeMultiplier;
+                float l = rowLen + Random.Range(-lengthJitterPerTomb, lengthJitterPerTomb) * sizeMultiplier;
                 PlaceTomb(terrain, new Vector3(x + w * 0.5f, 0, z + l * 0.5f), w, l);
                 x += w + tombGap;
             }
@@ -127,8 +128,8 @@ public class FilipinoCemeterySpawner : MonoBehaviour
         if (maxY - minY > maxSlopeStep) return;
 
         bool tall = Random.value < tallChance;
-        float height = tall ? Random.Range(highHeight.x, highHeight.y)
-                            : Random.Range(lowHeight.x, lowHeight.y);
+        float height = (tall ? Random.Range(highHeight.x, highHeight.y)
+                             : Random.Range(lowHeight.x, lowHeight.y)) * sizeMultiplier;
 
         float baseY = minY - 0.05f;                 // sink slightly so it never floats
         float totalH = (maxY - baseY) + height;     // from lowest corner up to the top surface
@@ -144,7 +145,7 @@ public class FilipinoCemeterySpawner : MonoBehaviour
         // Optional upper tier
         if (Random.value < secondTierChance)
         {
-            float h2 = Random.Range(tierHeight.x, tierHeight.y);
+            float h2 = Random.Range(tierHeight.x, tierHeight.y) * sizeMultiplier;
             float w2 = w * Random.Range(0.6f, 0.85f);
             float l2 = l * Random.Range(0.4f, 0.7f);
             Vector3 off = transform.TransformDirection(new Vector3(0, 0, -l * 0.15f));
@@ -158,7 +159,7 @@ public class FilipinoCemeterySpawner : MonoBehaviour
             Vector3 p = centerWorld + transform.TransformDirection(new Vector3(0, 0, l * 0.3f));
             p.y = topY;
             var cross = Instantiate(crossPrefab, p, transform.rotation, transform);
-            cross.transform.localScale *= Random.Range(crossScale.x, crossScale.y);
+            cross.transform.localScale *= Random.Range(crossScale.x, crossScale.y) * sizeMultiplier;
         }
 
         // Plaque on the front face
@@ -170,11 +171,23 @@ public class FilipinoCemeterySpawner : MonoBehaviour
         }
     }
 
+    // Measures the prefab's real bounds, scales it to exactly w x h x l, and sits its
+    // bottom at baseY, so the prefab's pivot and original size don't matter.
     void SpawnBox(GameObject prefab, Vector3 pos, float baseY, float w, float h, float l, Color col)
     {
-        pos.y = baseY + (boxPivotAtBase ? 0f : h * 0.5f);
-        var go = Instantiate(prefab, pos, transform.rotation, transform);
-        go.transform.localScale = new Vector3(w, h, l);
+        var go = Instantiate(prefab, Vector3.zero, Quaternion.identity);
+        go.transform.localScale = Vector3.one;
+
+        Bounds b = GetBounds(go);
+        go.transform.localScale = new Vector3(w / b.size.x, h / b.size.y, l / b.size.z);
+
+        b = GetBounds(go);
+        // Vector from the mesh's base-center to the object's pivot
+        Vector3 pivotOffset = go.transform.position - new Vector3(b.center.x, b.min.y, b.center.z);
+
+        Vector3 basePoint = new Vector3(pos.x, baseY, pos.z);
+        go.transform.SetPositionAndRotation(basePoint + transform.rotation * pivotOffset, transform.rotation);
+        go.transform.SetParent(transform, true);
 
         var mpb = new MaterialPropertyBlock();
         foreach (var rend in go.GetComponentsInChildren<Renderer>())
@@ -184,6 +197,14 @@ public class FilipinoCemeterySpawner : MonoBehaviour
             mpb.SetColor(ColorId, col);
             rend.SetPropertyBlock(mpb);
         }
+    }
+
+    static Bounds GetBounds(GameObject go)
+    {
+        var rends = go.GetComponentsInChildren<Renderer>();
+        Bounds b = rends[0].bounds;
+        for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+        return b;
     }
 
     // ------------------------------------------------------------------
@@ -200,7 +221,7 @@ public class FilipinoCemeterySpawner : MonoBehaviour
         {
             // Stops short of t = 1 so a closed loop doesn't repeat its first point
             float tt = i / (float)n;
-            float3 p = SplineUtility.EvaluatePosition(spline, tt);
+            Unity.Mathematics.float3 p = SplineUtility.EvaluatePosition(spline, tt);
             pts[i] = container.transform.TransformPoint((Vector3)p);
         }
         return pts;
